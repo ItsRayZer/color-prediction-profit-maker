@@ -3575,24 +3575,24 @@ function initBridge() {
   }
 
   // ask (maybeAskBalance) which was too easy to miss.
-  function showBalanceConfirm() {
+  function showBalanceConfirm(force) {
     try {
       if (state.page !== 'mobile') return;
       // Owner order 2026-10-30: ONLY on the DhaniWin game page.
-      if (!isOnDhaniGamePage()) return;
+      if (!force && !isOnDhaniGamePage()) return;
       const modal = $('axoBalanceConfirmModal');
       if (!modal) return;
       // Owner order 2026-11-06 (his report "balance Asking not
       // coming"): a dismiss is a snooze, not an answer. Only an
       // answered balance (Yes / typed) stops the prompt for the
       // session; a dismiss re-arms it for the next game-tab open.
-      if (state.balanceConfirmed) return;
-      if (state.balanceConfirmShown) return;
+      if (!force && state.balanceConfirmed) return;
+      if (!force && state.balanceConfirmShown) return;
       if (modal.style.display === 'flex') return;
       // If the bridge already has a fresh VERIFIED balance, we know the
       // truth — no need to ask. The modal is for when we're unsure.
       try {
-        if (freshVerifiedBalance(verifier.status(Date.now()))) return;
+        if (!force && freshVerifiedBalance(verifier.status(Date.now()))) return;
       } catch (e) { /* a verifier hiccup must not suppress the prompt */ }
       const track = loadBalanceTrack(safeStorage());
       const pnlTotal = totalPnl(safeStorage());

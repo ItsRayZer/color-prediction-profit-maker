@@ -51,8 +51,8 @@ function sliceFn(src, startMarker, endMarker) {
 
 describe('Round 29: Session auto-start + build stamp (source)', () => {
   it('build version 15 matches the sw.js cache version', () => {
-    assert.ok(mobileSrc.includes('const O101_BUILD_VERSION = 17'), 'mobile.js must define O101_BUILD_VERSION = 17');
-    assert.ok(swSrc.includes("const CACHE_NAME = '0101-pwa-cache-v17'"), 'sw.js CACHE_NAME must be v17');
+    assert.ok(mobileSrc.includes('const O101_BUILD_VERSION = 18'), 'mobile.js must define O101_BUILD_VERSION = 18');
+    assert.ok(swSrc.includes("const CACHE_NAME = '0101-pwa-cache-v18'"), 'sw.js CACHE_NAME must be v18');
     assert.ok(mobileSrc.includes("window.__o101Build = 'v' + O101_BUILD_VERSION"), 'build must be exposed as window.__o101Build');
   });
 
