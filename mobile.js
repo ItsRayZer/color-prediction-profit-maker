@@ -3431,7 +3431,7 @@ window.filterModelRoster = filterModelRoster;
 // phone could not be told apart from the new code. O101_BUILD_VERSION
 // is stamped next to the leaderboard title and must match the sw.js
 // CACHE_NAME version on every ship.
-const O101_BUILD_VERSION = 17;
+const O101_BUILD_VERSION = 18;
 if (typeof window !== 'undefined') window.__o101Build = 'v' + O101_BUILD_VERSION;
 
 function ensureSessionTracking(tf) {
@@ -5397,18 +5397,13 @@ function switchMobileTab(tab) {
         const barText = $('mobileWebAddressBarText');
         if (barText) barText.textContent = targetUrl;
       }
-      // Owner order 2026-11-06: ask for the balance ONLY when the user
-      // opens the colour-prediction (game) tab — never on app boot.
-      // Delayed 6s so the DhaniWin page has loaded and the balance is
-      // visible behind the prompt (the prompt has no blur by the same
-      // order). showBalanceConfirm guards itself: game tab still
-      // active + answered once per session (a dismiss re-arms) + no
-      // fresh verified balance.
-      setTimeout(() => {
-        try {
-          if (window.__smartBall && typeof window.__smartBall.showBalanceConfirm === 'function') window.__smartBall.showBalanceConfirm();
-        } catch (e) { /* the prompt must never break a tab switch */ }
-      }, 6000);
+      // Owner order 2026-12-31: NEVER ask the balance from the
+      // DhaniWin homepage. Ask ONLY inside a WinGo gameplay page
+      // (30s/1m/3m/5m timer URL). The website frame is cross-origin,
+      // so the parent cannot read its URL and must not guess: no
+      // timer here. Exact proof comes from the APK bridge
+      // (handshake URL + timeframe change, both timer-page only).
+      // Website users ask manually from the menu Balance row.
     }
   } else {
     // Hidden on AI Adaptive, Pattern, and other tabs
@@ -5596,6 +5591,22 @@ function o101MenuGo(tab) {
   switchMobileTab(tab);
 }
 window.o101MenuGo = o101MenuGo;
+
+// Round 33: manual balance ask from the menu. User-initiated, so it
+// forces past the answered/verified guards. This is the website path,
+// since the cross-origin game frame URL cannot be read to prove the
+// user is inside a 30s/1m/3m/5m gameplay page.
+function o101MenuBalance() {
+  toggleO101Menu(false);
+  try {
+    if (window.__smartBall && typeof window.__smartBall.showBalanceConfirm === 'function') {
+      window.__smartBall.showBalanceConfirm(true);
+    } else if (typeof showToast === 'function') {
+      showToast('Axo still loading, try again in a second', 'warn');
+    }
+  } catch (e) { /* the prompt must never break the menu */ }
+}
+window.o101MenuBalance = o101MenuBalance;
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') toggleO101Menu(false);
