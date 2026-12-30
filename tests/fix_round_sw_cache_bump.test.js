@@ -15,8 +15,8 @@ import { describe, it } from 'node:test';
 const swSrc = fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
 
 describe('service worker cache bump', () => {
-  it('uses the current cache name (v15, bumped 2026-11-15)', () => {
-    assert.ok(swSrc.includes("const CACHE_NAME = '0101-pwa-cache-v15'"), 'CACHE_NAME must be v15');
+  it('uses the current cache name (v17, bumped 2026-12-31)', () => {
+    assert.ok(swSrc.includes("const CACHE_NAME = '0101-pwa-cache-v17'"), 'CACHE_NAME must be v17');
     assert.ok(!swSrc.includes('0101-pwa-cache-v10'), 'no stale v10 reference may remain');
   });
 

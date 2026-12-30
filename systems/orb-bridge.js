@@ -843,9 +843,11 @@ export function heroFieldsForVerdict(verdict) {
       signal: verdict.pick,
       type: verdict.pickType || 'SIZE',
       modelName: verdict.driverName || 'In-Charge',
+      confText: verdict.confText || '—',
+      wilsonText: verdict.wilsonText || '',
     };
   }
-  return { signal: '—', type: '—', modelName: null };
+  return { signal: '—', type: '—', modelName: null, confText: '—', wilsonText: '' };
 }
 
 // ─────────────────────────────────────────────────────────────────────
@@ -942,6 +944,67 @@ export function buildPoolFromStore(store, models, scopeKey, patternCtx = null) {
     }
     return base;
   });
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// Observer session fallback (Round 31, display only)
+// ─────────────────────────────────────────────────────────────────────
+// The Observer card's top-5 table reads the bridge store (the
+// governed record: live pending-picks scoring + deep backfill). On a
+// fresh tab that record is empty for minutes — the deep backfill walks
+// the full catalog at ~2.7s a round, so ~14 min for 300 rounds — while
+// the leaderboard already shows the native session record (worker
+// replay + live settlements) within seconds. A model with a live
+// session record therefore read "n=0" in the Observer card beside
+// real W/L on the leaderboard (cold-big-20, 18 Nov computer test).
+// The card now falls back to the native session map for a model with
+// NO bridge-store record yet, labelled "session". The governed record
+// always wins when it exists; this never touches selection, bench,
+// blacklist, or the Observer's own record (observer ids never score
+// in the native session map, so they have no fallback).
+export function sessionModelStatsKey(tf) {
+  return `quant_user_model_stats_${tf}`;
+}
+
+/** Parse the native session map ({name/id: {wins, losses, ...}}) or {} — never throws. */
+export function readSessionModelMap(storage, tf) {
+  try {
+    if (!storage) return {};
+    const raw = storage.getItem(sessionModelStatsKey(tf));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch (e) { return {}; }
+}
+
+/** Session record for one pool entry (name, then id) — null when absent or empty. */
+export function sessionStatsForModel(sessionMap, model) {
+  if (!sessionMap || !model) return null;
+  const s = sessionMap[model.name] || sessionMap[model.id] || null;
+  if (!s) return null;
+  const wins = Number(s.wins) || 0;
+  const losses = Number(s.losses) || 0;
+  const total = wins + losses;
+  if (total <= 0) return null;
+  return {
+    wins, losses, totalEvaluated: total,
+    winRate: wins / total,
+    streak: Number(s.streak) || 0
+  };
+}
+
+/** One top-5 row's stats text. Bridge record when it exists; the live
+ *  session record (labelled) when the bridge store is still empty. */
+export function observerFollowRowStats(m, session) {
+  const pct = w => (w === null || w === undefined || !Number.isFinite(w)) ? '—' : (w * 100).toFixed(1) + '%';
+  const bridgeTotal = Number(m.totalEvaluated) || 0;
+  if (bridgeTotal > 0) {
+    return `last-100 ${pct(m.last100Wilson)} (n=${m.last100N || 0}) · full ${pct(m.fullWilson)} (n=${bridgeTotal}) · streak ${m.streak || 0}`;
+  }
+  if (session) {
+    return `session ${session.wins}W/${session.losses}L · WR ${pct(session.winRate)} · streak ${session.streak}`;
+  }
+  return `last-100 ${pct(m.last100Wilson)} (n=${m.last100N || 0}) · full ${pct(m.fullWilson)} (n=0) · streak ${m.streak || 0}`;
 }
 
 // ─────────────────────────────────────────────────────────────────────
@@ -4986,12 +5049,15 @@ const PATTERN_PAGE_SIZE = 10;
             // unplayed. Calibration still measures the pick; no
             // ladder movement, no P&L change. An engine SKIP never
             // reaches this branch, so a skip can never count as missed.
-            tracker.record(state.lastPick.prob, !!won);
-            recordTypeCalibration(state.lastPick.target, state.lastPick.prob, !!won);
+            const _missedProb = (settleRec && settleRec.prob !== undefined) ? settleRec.prob : state.lastPick.prob;
+            tracker.record(_missedProb, !!won);
+            recordTypeCalibration(settleTarget, _missedProb, !!won);
             ap.resolveUnfired(tf, latestPeriod, 'skipped');
+            state.lastMissedBet = { tf, period: String(latestPeriod), pick: settleTarget, won: !!won };
+            try { renderPnlBox(); } catch (e) {}
             if (axo.missed.shouldFire(tf + ':' + latestPeriod, { gateDecision: decision, fired })) {
               speakEvent(BOT_EVENTS.MISSED_BET, {
-                missedPick: state.lastPick.target,
+                missedPick: settleTarget,
                 missedWon: !!won,
                 missedResult: !!won ? (latest.size === 'BIG' ? 'Big' : latest.size === 'SMALL' ? 'Small' : null) : null,
                 lastResult: `${latest.size} ${latest.number}`
@@ -5067,6 +5133,7 @@ const PATTERN_PAGE_SIZE = 10;
               // on this settlement — win AND loss — not only on the
               // later renderAxoOrb pass. The box reads persisted
               // storage, so it is also correct on every reload.
+              state.lastMissedBet = null;
               try { renderPnlBox(); } catch (e) { /* never break settlement */ }
               // Provisional next stake from the new doubling ladder
               // (driven by the post-settlement consecutive-loss run;
@@ -5141,7 +5208,19 @@ const PATTERN_PAGE_SIZE = 10;
         } else {
           // Backfill entries carry no stated confidence, so per-model
           // calibration skips them (live entries only, above).
-          entries = walkForwardEntries(arenaModels(), history, history.length - 1, gen, ev, patternCtx, 'backfill');
+          // Round 31: score the fallback on the SAME 24-round merged
+          // window the picks path uses — the 10-round live list can
+          // never score a model that needs 20 prior rounds
+          // (cold-big-20), so the fallback silently starved every
+          // long-window model on the first cycle after load (and
+          // after any picks gap). Evaluate the settled round at its
+          // index inside the merged window; if the round is not in
+          // the window, keep the old live-list behaviour.
+          const ph = predictionHistory(tf);
+          const phIdx = ph.findIndex(r => r && String(r.period) === String(latestPeriod));
+          entries = phIdx >= 0
+            ? walkForwardEntries(arenaModels(), ph, phIdx, gen, ev, patternCtx, 'backfill')
+            : walkForwardEntries(arenaModels(), history, history.length - 1, gen, ev, patternCtx, 'backfill');
         }
         store.recordRound(tf, latestPeriod, entries);
         store.save();
@@ -5893,7 +5972,7 @@ const PATTERN_PAGE_SIZE = 10;
       const pnlBox = $('axoPnlBox');
       if (pnlBox) {
         const total = totalPnl(safeStorage());
-        const txt = pnlBoxText(total);
+        const txt = pnlBoxText(total) + (state.lastMissedBet ? ' · missed BET not counted' : '');
         if (pnlBox.textContent !== txt) pnlBox.textContent = txt;
         pnlBox.style.color = total > 0 ? '#6ee7b7' : total < 0 ? '#fda4af' : '#a1a1aa';
       }
@@ -6181,6 +6260,11 @@ const PATTERN_PAGE_SIZE = 10;
     const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
     const pct = w => (w === null || w === undefined || !Number.isFinite(w)) ? '—' : (w * 100).toFixed(1) + '%';
     const eligible = bench.filterEligible(tf, bl.filterEligible(pool));
+    // Round 31: native session map for the top-5 display fallback —
+    // a model with no bridge-store record yet shows its live session
+    // record (labelled "session") instead of n=0 beside real
+    // leaderboard W/L. Read once per render; never throws.
+    const sessionMap = readSessionModelMap(safeStorage(), tf);
     const benchStates = {};
     try {
       for (const s of bench.list(tf)) benchStates[s.id] = s.status;
@@ -6212,7 +6296,7 @@ const PATTERN_PAGE_SIZE = 10;
         ? `Following ${esc(follow.followedId)} via ${esc(OBSERVER_RULE_LABELS[follow.rule] || follow.rule || '—')} · last-100 Wilson ${pct(follow.last100Wilson)} (n=${follow.last100N || 0})`
         : 'No follow this round — no eligible model has a pick.';
       const top5 = rankFollowCandidates(eligible, t).slice(0, 5);
-      const top5Html = top5.length ? top5.map((m, i) => `<div class="text-[8px] font-mono text-zinc-400 px-1">${i + 1}. ${esc(m.id)} · last-100 ${pct(m.last100Wilson)} (n=${m.last100N}) · full ${pct(m.fullWilson)} (n=${m.totalEvaluated || 0}) · streak ${m.streak || 0}</div>`).join('')
+      const top5Html = top5.length ? top5.map((m, i) => `<div class="text-[8px] font-mono text-zinc-400 px-1">${i + 1}. ${esc(m.id)} · ${observerFollowRowStats(m, sessionStatsForModel(sessionMap, m))}</div>`).join('')
         : '<div class="text-[8px] font-mono text-zinc-500 px-1">No eligible models of this type yet.</div>';
       const recs = observerRules.recordsFor(tf, t);
       const best = chooseRule(recs);
@@ -6592,6 +6676,18 @@ const PATTERN_PAGE_SIZE = 10;
   // unblacklist, it never clears a blacklist entry.
   window.__o101Unbench = (tf, modelId) => {
     try { bench.unbench(tf || state.tf || currentTf(), modelId); } catch (e) { /* button must never throw */ }
+  };
+  // Round 32: read-only governed exclusion list for the native
+  // leaderboard, so benched/blacklisted models sink below eligible
+  // ones there too (display only; election already excludes them).
+  window.__o101ExcludedModelIds = (tf) => {
+    try {
+      const t = tf || state.tf || currentTf();
+      return {
+        benched: bench.list(t).map(s => s.id),
+        blacklisted: [...blacklistForScope(resolveGovernanceScope(store, t).key).excludedIds()],
+      };
+    } catch (e) { return { benched: [], blacklisted: [] }; }
   };
 
   // Axo comes up on the base face with the chips synced to the

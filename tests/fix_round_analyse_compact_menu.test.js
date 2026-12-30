@@ -21,7 +21,7 @@ describe('Analyse compact menu', () => {
   it('switching to Analyse compacts the dock', () => {
     const fn = mobileSrc.slice(mobileSrc.indexOf('function switchMobileTab(tab)'));
     const body = fn.slice(0, fn.indexOf('  // Lazy-init pattern view'));
-    assert.ok(body.includes("if (tab === 'ai')"), 'Analyse branch must exist');
+    assert.ok(body.includes("if (tab === 'ai' || tab === 'home')"), 'Analyse + Leaderboard branch must exist (Round 32)');
     assert.ok(body.includes("window._dockSetCompact(true)"), 'Analyse must compact the dock');
     assert.ok(body.includes("dockEl.classList.add('dock-compact')"), 'fallback must add dock-compact');
   });

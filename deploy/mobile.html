@@ -27,7 +27,7 @@
     if (window.self !== window.top) {
       document.documentElement.classList.add('in-embedded-frame');
       var s = document.createElement('style');
-      s.textContent = 'header, #dhaniwinFloatingOrb, #mobileBottomDock, #dhaniwinAssistantModal, #floatingSoundMuteBtn { display: none !important; } body { padding: 0 !important; background: transparent !important; }';
+      s.textContent = 'header, #dhaniwinFloatingOrb, #mobileBottomDock, #dhaniwinAssistantModal, #floatingSoundMuteBtn, #o101MenuBtn, #o101MenuSheet { display: none !important; } body { padding: 0 !important; background: transparent !important; }';
       document.head.appendChild(s);
     }
   </script>
@@ -195,22 +195,30 @@
       <div id="realWorldClock" class="text-[9.5px] font-mono text-white/60 font-semibold bg-white/[0.05] px-2.5 py-1 rounded-full border border-white/[0.08]">--:--:-- UTC+5:30</div>
     </div>
 
-    <!-- Right: Live Indicator + PC Mode Switch + Settings Button -->
-    <div class="flex items-center gap-1.5">
-      <div class="flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 font-mono text-[9px]">
-        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-        <span>LIVE</span>
-      </div>
-      <a href="settings.html" onclick="toggleMobileSettings();" id="headerSettingsBtn" class="w-7 h-7 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-white/70 flex items-center justify-center transition active:scale-95" title="Settings (AMOLED Minimalist • Universal)">
-        <i class="fa-solid fa-gear text-xs"></i>
-      </a>
-    </div>
+    <!-- Right: ONE menu icon (Round 32, Unlimited Mind style).
+         LIVE status and Settings live inside the menu sheet. -->
+    <button type="button" id="o101MenuBtn" aria-label="Menu" aria-haspopup="true" aria-expanded="false" onclick="toggleO101Menu()" class="w-9 h-9 rounded-full bg-white/[0.06] border border-white/[0.08] text-white/80 flex items-center justify-center active:scale-95 transition" style="touch-action:manipulation;">
+      <i class="fa-solid fa-list text-[13px]"></i>
+    </button>
   </header>
 
   <!-- Top-edge pull handle (Phase 3C): body-level, NOT inside #tab-web, so the
        manual top-bar reopen works on EVERY view. Fixed at the viewport top edge,
        visible only while the top bar is hidden (see mobile.css); tap to show it. -->
   <button id="homeHeaderPullHandle" type="button" aria-label="Show top bar"></button>
+
+  <!-- Round 32 menu sheet: body-level so header auto-hide transform
+       can never clip it. Matte, no blur, no gloss. -->
+  <div id="o101MenuSheet" class="o101-menu" aria-hidden="true">
+    <div class="o101-menu-scrim" onclick="toggleO101Menu(false)"></div>
+    <nav class="o101-menu-card" aria-label="Menu">
+      <div class="o101-menu-status"><span class="o101-live-dot"></span>LIVE</div>
+      <button type="button" data-menu-tab="web" onclick="o101MenuGo('web')"><i class="fa-solid fa-gamepad"></i>Game</button>
+      <button type="button" data-menu-tab="home" onclick="o101MenuGo('home')"><i class="fa-solid fa-chart-line"></i>Analyse</button>
+      <button type="button" data-menu-tab="ai" onclick="o101MenuGo('ai')"><i class="fa-solid fa-trophy"></i>Leaderboard</button>
+      <button type="button" onclick="toggleO101Menu(false);toggleMobileSettings()"><i class="fa-solid fa-gear"></i>Settings</button>
+    </nav>
+  </div>
 
   <!-- ════════════════════════════════════════════════════════════
        MAIN VIEWPORT CONTAINER (Padded for Header & Floating Dock)
@@ -943,7 +951,7 @@
            dark matte theme, Apple-like minimal. pointer-events:none:
            display only, never blocks orb taps or drag. Text + colour
            written by renderAxoOrb in the bridge module. -->
-      <div id="axoPnlBox" title="Long-term P&L — app-staged settled bets only" style="position:absolute; bottom:calc(100% + 6px); left:50%; transform:translateX(-50%); background:rgba(28,28,31,0.95); border:1px solid rgba(255,255,255,0.14); border-radius:9999px; padding:3px 10px; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:10px; font-weight:700; color:#a1a1aa; white-space:nowrap; pointer-events:none; z-index:1;">₹0</div>
+      <div id="axoPnlBox" title="P&L: AP-off BETs counted as played, AP-on missed BETs excluded" style="position:absolute; bottom:calc(100% + 6px); left:50%; transform:translateX(-50%); background:rgba(28,28,31,0.95); border:1px solid rgba(255,255,255,0.14); border-radius:9999px; padding:3px 10px; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:10px; font-weight:700; color:#a1a1aa; white-space:nowrap; pointer-events:none; z-index:1;">₹0</div>
       
       <!-- Clock-Like Radial SVG Countdown Ring -->
       <svg class="absolute -inset-[3px] w-[68px] h-[68px] -rotate-90 pointer-events-none" viewBox="0 0 68 68">

@@ -1184,7 +1184,7 @@ async function fetchLiveAPIResults(tfOverride) {
     } catch(e) {}
 
     // Detect new round → trigger settlement (stamps the LIVE list now).
-    if (latestOld && latestNew && String(latestOld.period) !== String(latestNew.period)) {
+    if (latestOld && latestNew && String(latestNew.period) > String(latestOld.period)) {
       const processedLatest = processedList[processedList.length - 1];
       settleRoundOutcome(
         tf,
@@ -1397,7 +1397,7 @@ function applyCloudHistory(tfKey, val) {
 
   MobileState.historyByTf[tf] = list;
 
-  if (latestOld && latestNew && String(latestOld.period) !== String(latestNew.period)) {
+  if (latestOld && latestNew && String(latestNew.period) > String(latestOld.period)) {
     settleRoundOutcome(
       tf, latestNew.period, latestNew.number, latestNew.size, latestNew.color,
       latestNew, MobileState.cloudUniversalState[tf]
@@ -1445,12 +1445,23 @@ window.applyUniversalCloudState = applyUniversalCloudState;
 // Per-timeframe In-Charge strip (owner order 2026-10-30): shows each of the
 // 4 timeframes' independently-elected in-charge model. A tf with no elected
 // leader yet shows "warming up" — never a fabricated name.
+// Round 32: the governed verdict is single-timeframe; only trust it
+// for the timeframe stamped in its key, never across a tf switch.
+function o101VerdictForTf(tf) {
+  const v = (typeof window !== 'undefined') ? window.__o101Verdict : null;
+  if (!v) return null;
+  if (!v.key) return v;
+  return String(v.key).startsWith(String(tf) + ':') ? v : null;
+}
+if (typeof window !== 'undefined') window.o101VerdictForTf = o101VerdictForTf;
+
 function renderTfInchargeStrip() {
   const tfs = ['30s', '1m', '3m', '5m'];
   for (const t of tfs) {
     const el = document.getElementById('tfIncharge-' + t);
     if (!el) continue;
-    const name = MobileState.inChargeByTf && MobileState.inChargeByTf[t];
+    const verdict = (t === MobileState.timeframe) ? o101VerdictForTf(t) : null;
+    const name = (verdict && verdict.driverName) || (MobileState.inChargeByTf && MobileState.inChargeByTf[t]);
     el.textContent = name || 'warming up';
     el.classList.toggle('text-zinc-500', !name);
     el.classList.toggle('text-purple-300', !!name);
@@ -1775,13 +1786,13 @@ function _updateAllPredictionUI(target, predType, conf, inChargeName, periodStr,
   // pill — shows the same bet-driving pick. When the bridge has
   // published a lock, the native per-type incharge never paints the
   // hero; without a lock, the native prediction is the fallback.
-  const governedVerdict = window.__o101Verdict || null;
+  const governedVerdict = (typeof o101VerdictForTf === 'function') ? o101VerdictForTf(tf) : (window.__o101Verdict || null);
   const heroFields = (typeof window.__o101HeroFields === 'function')
     ? window.__o101HeroFields(governedVerdict)
     : (governedVerdict
       ? (governedVerdict.decision === 'BET' && governedVerdict.pick
-        ? { signal: governedVerdict.pick, type: governedVerdict.pickType || 'SIZE', modelName: governedVerdict.driverName || 'In-Charge' }
-        : { signal: '—', type: '—', modelName: null })
+        ? { signal: governedVerdict.pick, type: governedVerdict.pickType || 'SIZE', modelName: governedVerdict.driverName || 'In-Charge', confText: governedVerdict.confText || '—', wilsonText: governedVerdict.wilsonText || '' }
+        : { signal: '—', type: '—', modelName: null, confText: '—', wilsonText: '' })
       : null);
 
   // Hero signal badge
@@ -1816,17 +1827,20 @@ function _updateAllPredictionUI(target, predType, conf, inChargeName, periodStr,
 
   const heroConf = $('heroConfVal');
   if (heroConf) {
-    heroConf.textContent = gate.ready ? `${confPct}%` : `${gate.winRate || '--'}% WR`;
+    heroConf.textContent = heroFields ? (heroFields.confText || '—') : (gate.ready ? `${confPct}%` : `${gate.winRate || '--'}% WR`);
+    heroConf.title = heroFields && heroFields.wilsonText ? `Calibrated confidence · Wilson ${heroFields.wilsonText}` : '';
     heroConf.className = gate.ready && confPct >= 75 ? 'text-emerald-400 font-black' : 'text-amber-400 font-black';
   }
 
   const heroModel = $('heroModelName');
-  if (heroModel) heroModel.textContent = (heroFields && heroFields.modelName) || inChargeName || 'Auto Champion';
+  if (heroModel) heroModel.textContent = heroFields ? (heroFields.modelName || '—') : (inChargeName || 'Auto Champion');
 
   // AI Champion card target badge
   const champTarget = $('aiChampionTargetBadge');
   if (champTarget) {
-    if (gate.ready) {
+    if (heroFields) {
+      champTarget.textContent = heroFields.signal || '—';
+    } else if (gate.ready) {
       champTarget.textContent = target || 'CALCULATING';
       champTarget.className = `px-2 py-0.5 rounded font-black text-[8.5px] border ${
         target === 'BIG' ? 'bg-amber-500/20 text-amber-300 border-amber-500/30' :
@@ -1842,7 +1856,7 @@ function _updateAllPredictionUI(target, predType, conf, inChargeName, periodStr,
   }
 
   const champType = $('aiChampionTypeBadge');
-  if (champType) champType.textContent = predType || 'SIZE';
+  if (champType) champType.textContent = heroFields ? (heroFields.type || '—') : (predType || 'SIZE');
 
   // DhaniWin Web Tab Target & Floating Assistant Display
   // The sheet hero is OWNED by the governed verdict (orb-bridge
@@ -2250,36 +2264,60 @@ function renderAdaptiveAI(list) {
 }
 window.renderAdaptiveAI = renderAdaptiveAI;
 
+// Sequential road inspector (Round 31): the beads render from the
+// last list renderSequentialRoad received; selectSequenceBead reads
+// that same list, so a tap can never land on a different round than
+// the bead shows. Before this, the bead handler recomputed its own
+// list with a looser filter (no aiTarget requirement, no paused
+// exclusion), so its index could point at another round entirely.
+// Until the user taps a bead, the inspector shows the latest settled
+// prediction instead of sitting at "--" beside live beads.
+let seqRoadSettled = [];
+let seqBeadUserSelected = false;
+
 function renderSequentialRoad(settled) {
   const road = $('aiSequenceRoad');
   if (!road) return;
   const badge = $('seqRoadCountBadge');
 
   if (!settled || settled.length === 0) {
+    seqRoadSettled = [];
     road.innerHTML = '<div class="text-zinc-500 text-[8.5px] py-2">Waiting for first live prediction...</div>';
     if (badge) badge.textContent = '0 Predictions';
     return;
   }
+  seqRoadSettled = settled;
   if (badge) badge.textContent = `${settled.length} Predictions`;
 
   road.innerHTML = settled.map((r, idx) => {
     const isWin = r.aiCorrect === true;
     const dot = isWin
-      ? `<div class="shrink-0 flex flex-col items-center cursor-pointer" onclick="selectSequenceBead(${idx})">
+      ? `<div class="shrink-0 flex flex-col items-center cursor-pointer" onclick="selectSequenceBead(${idx}, true)">
           <span class="w-4 h-4 rounded-full bg-emerald-500 border-2 border-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.7)] flex items-center justify-center text-[6px] font-black text-black">W</span>
           <span class="text-[6px] font-mono text-zinc-500 mt-0.5">${String(r.period).slice(-3)}</span>
         </div>`
-      : `<div class="shrink-0 flex flex-col items-center cursor-pointer" onclick="selectSequenceBead(${idx})">
+      : `<div class="shrink-0 flex flex-col items-center cursor-pointer" onclick="selectSequenceBead(${idx}, true)">
           <span class="w-4 h-4 rounded-full bg-rose-500 border-2 border-rose-400 flex items-center justify-center text-[6px] font-black text-white">L</span>
           <span class="text-[6px] font-mono text-zinc-500 mt-0.5">${String(r.period).slice(-3)}</span>
         </div>`;
     return dot;
   }).join('<div class="shrink-0 w-px h-3 bg-white/10 self-center mx-0.5"></div>');
+
+  // Round 31: the inspector strip below the road only ever filled on
+  // a bead tap, so on a fresh load it sat at "--" beside live
+  // predictions. Until the user taps a bead, show the latest settled
+  // prediction — the strip then always answers Period/Pred/Actual.
+  if (!seqBeadUserSelected) selectSequenceBead(settled.length - 1);
 }
 
-function selectSequenceBead(idx) {
+function selectSequenceBead(idx, userInitiated) {
+  if (userInitiated) seqBeadUserSelected = true;
   const tf = MobileState.timeframe;
-  const settled = (MobileState.historyByTf[tf] || []).filter(r => r.aiCorrect !== null && r.aiCorrect !== undefined);
+  // Same list the road rendered (same filter: aiTarget required,
+  // paused excluded) — a tap can never land on another round.
+  const settled = (seqRoadSettled && seqRoadSettled.length > 0)
+    ? seqRoadSettled
+    : (MobileState.historyByTf[tf] || []).filter(r => !r.paused && !r.circuitBreakerPaused && r.aiTarget && r.aiCorrect !== null && r.aiCorrect !== undefined);
   const r = settled[idx];
   if (!r) return;
   setText('detailPeriod', shortPeriodStr(r.period));
@@ -2595,8 +2633,21 @@ function settleRoundOutcome(tf, period, number, size, color, cloudRow = null, un
   const governorSuppressed = typeof window.__o101GovernorSuppresses === 'function'
     ? window.__o101GovernorSuppresses(tf, periodStr) === true : false;
 
+  // Round 32 counting fix: dispatch each settled round to worker /
+  // pattern / timeframe engines exactly once per tf+period. History
+  // stamp, PnL and celebration below still run on repeat calls, so a
+  // later authentic call completes the rain/PnL path.
+  if (!MobileState._dispatchedPeriodsByTf) MobileState._dispatchedPeriodsByTf = {};
+  if (!MobileState._dispatchedPeriodsByTf[tf]) MobileState._dispatchedPeriodsByTf[tf] = new Set();
+  const _dispatchSet = MobileState._dispatchedPeriodsByTf[tf];
+  const _firstDispatch = !_dispatchSet.has(periodStr);
+  if (_firstDispatch) {
+    _dispatchSet.add(periodStr);
+    if (_dispatchSet.size > 600) _dispatchSet.delete(_dispatchSet.values().next().value);
+  }
+
   // Dispatch to Local Web Worker
-  if (modelWorker) {
+  if (_firstDispatch && modelWorker) {
     modelWorker.postMessage({
       type: 'UPDATE_NEW_ROUND',
       data: {
@@ -2607,7 +2658,7 @@ function settleRoundOutcome(tf, period, number, size, color, cloudRow = null, un
   }
 
   // Read-only observation hook for Pattern Intelligence
-  if (window.PatternIntelligence && typeof window.PatternIntelligence.onNewRound === 'function') {
+  if (_firstDispatch && window.PatternIntelligence && typeof window.PatternIntelligence.onNewRound === 'function') {
     window.PatternIntelligence.onNewRound(tf, { period: periodStr, number, size, color });
     if (hasAuthenticPrediction) {
       window.PatternIntelligence.onModelPrediction(tf, periodStr, MobileState.inChargeModel, target, null);
@@ -2679,7 +2730,7 @@ function settleRoundOutcome(tf, period, number, size, color, cloudRow = null, un
   }
 
   // Update TimeframeManager
-  if (window.TimeframeManager && typeof window.TimeframeManager.recordSettledRound === 'function') {
+  if (_firstDispatch && window.TimeframeManager && typeof window.TimeframeManager.recordSettledRound === 'function') {
     try { window.TimeframeManager.recordSettledRound(tf, periodStr, number, size, color); } catch(e) {}
   }
 
@@ -2974,6 +3025,17 @@ function updateIndividualModelSettlement(tf, periodStr, number, size, color, uni
   const models = (typeof getCanonicalModelsForTf === 'function') ? getCanonicalModelsForTf(tf) : [];
   if (!models || models.length === 0) return;
 
+  // Round 32 counting fix: exactly one evaluation per model per
+  // tf+period, however many paths settle the same round. Claimed
+  // only once models exist, so an empty-pool call burns nothing.
+  if (!MobileState._evaluatedPeriodsByTf) MobileState._evaluatedPeriodsByTf = {};
+  if (!MobileState._evaluatedPeriodsByTf[tf]) MobileState._evaluatedPeriodsByTf[tf] = new Set();
+  const _evalSet = MobileState._evaluatedPeriodsByTf[tf];
+  if (_evalSet.has(periodStr)) { renderModelRosterUI(); return; }
+  _evalSet.add(periodStr);
+  if (_evalSet.size > 600) _evalSet.delete(_evalSet.values().next().value);
+  const _roundWon = {};
+
   const history = MobileState.historyByTf[tf] || [];
   // Sliced-harness safety: predictionHistoryFor is defined outside
   // this function, so a test that slices this function alone must
@@ -3022,6 +3084,7 @@ function updateIndividualModelSettlement(tf, periodStr, number, size, color, uni
     model.conf = pred.conf !== undefined ? pred.conf : model.conf;
 
     const won = evaluatePredictionCorrectness(model.predTarget, number, size, color);
+    _roundWon[model.name] = won;
     model.totalEvaluated = (model.totalEvaluated || 0) + 1;
 
     if (won === true) {
@@ -3062,19 +3125,33 @@ function updateIndividualModelSettlement(tf, periodStr, number, size, color, uni
 
   const isUserReset = !!localStorage.getItem(`quant_user_ai_reset_${tf}`);
   if (isUserReset) {
-    const sessionMap = {};
+    // Round 32: session map is DELTA-written, one round at a time.
+    // Copying absolute pool totals baked worker 24h-replay counts
+    // into the session, so n jumped to replay size in 1-2 rounds.
+    let sessionMap = {};
+    try { sessionMap = JSON.parse(localStorage.getItem(`quant_user_model_stats_${tf}`) || '{}') || {}; } catch(e) { sessionMap = {}; }
     models.forEach(m => {
-      const w = m.wins || 0;
-      const l = m.losses || 0;
+      const won = _roundWon[m.name];
+      if (won !== true && won !== false) {
+        // Observer / no fresh pick: carry forward, seeding an honest
+        // zero entry so the map always holds the full catalog.
+        if (!sessionMap[m.name]) sessionMap[m.name] = { wins: 0, losses: 0, totalEvaluated: 0, winRate: 0, streak: 0, bestStreak: 0, historyPath: [] };
+        return;
+      }
+      const prev = sessionMap[m.name] || { wins: 0, losses: 0, streak: 0, bestStreak: 0, historyPath: [] };
+      const w = (prev.wins || 0) + (won ? 1 : 0);
+      const l = (prev.losses || 0) + (won ? 0 : 1);
       const tot = w + l;
+      const streak = won ? ((prev.streak || 0) > 0 ? prev.streak + 1 : 1) : ((prev.streak || 0) < 0 ? prev.streak - 1 : -1);
+      const historyPath = [{ period: periodStr, won: !!won, predTarget: m.predTarget }].concat(prev.historyPath || []).slice(0, 10);
       sessionMap[m.name] = {
         wins: w,
         losses: l,
         totalEvaluated: tot,
         winRate: tot > 0 ? Number((w / tot).toFixed(4)) : 0,
-        streak: m.streak || 0,
-        bestStreak: m.bestStreak || 0,
-        historyPath: (m.historyPath || []).slice(0, 10)
+        streak,
+        bestStreak: Math.max(prev.bestStreak || 0, streak),
+        historyPath
       };
     });
     try {
@@ -3354,7 +3431,7 @@ window.filterModelRoster = filterModelRoster;
 // phone could not be told apart from the new code. O101_BUILD_VERSION
 // is stamped next to the leaderboard title and must match the sw.js
 // CACHE_NAME version on every ship.
-const O101_BUILD_VERSION = 15;
+const O101_BUILD_VERSION = 17;
 if (typeof window !== 'undefined') window.__o101Build = 'v' + O101_BUILD_VERSION;
 
 function ensureSessionTracking(tf) {
@@ -3505,7 +3582,21 @@ function renderModelRosterUI() {
     return calculateWilsonScore(wins, total);
   };
 
+  // Round 32: benched/blacklisted models sink below eligible ones
+  // (never vanish, never crown champion). Bridge getter is the
+  // governed source; absent bridge means no exclusion known.
+  let _excludedIds = new Set();
+  try {
+    if (typeof window.__o101ExcludedModelIds === 'function') {
+      const ex = window.__o101ExcludedModelIds(tf) || {};
+      _excludedIds = new Set([].concat(ex.benched || [], ex.blacklisted || []));
+    }
+  } catch (e) { _excludedIds = new Set(); }
+  const _isExcluded = (m) => _excludedIds.has(m.id);
+
   const sorted = [...allModels].sort((a, b) => {
+    const exDiff = (_isExcluded(a) ? 1 : 0) - (_isExcluded(b) ? 1 : 0);
+    if (exDiff !== 0) return exDiff;
     const ratingA = calculateModelRating(a);
     const ratingB = calculateModelRating(b);
     if (ratingB !== ratingA) return ratingB - ratingA;
@@ -3539,9 +3630,13 @@ function renderModelRosterUI() {
   // the GOVERNED verdict owns the IN CHARGE badge. Its driver is the
   // model actually driving the bets; the native sort / worker election
   // never overrides the badge.
-  if (typeof window !== 'undefined' && window.__o101Verdict && window.__o101Verdict.driverName) {
-    effectiveInCharge = window.__o101Verdict.driverName;
+  const _verdict = (typeof o101VerdictForTf === 'function') ? o101VerdictForTf(tf) : null;
+  if (_verdict && _verdict.driverName) {
+    effectiveInCharge = _verdict.driverName;
+    const _champNameEl = $('aiChampionName');
+    if (_champNameEl) _champNameEl.textContent = effectiveInCharge;
   }
+  if (typeof renderTfInchargeStrip === 'function') renderTfInchargeStrip();
 
   // Champion card stats
   const champModel = sorted.find(m => m.name === effectiveInCharge) || sorted[0];
@@ -4897,7 +4992,7 @@ function initDockAutoCompact() {
 
   const isProtectedElement = (target) => {
     if (!target || typeof target.closest !== 'function') return false;
-    return !!target.closest('#dhaniwinFloatingOrb, #dhaniwinAssistantModal, #dhaniwinAssistantSheet, #mobileBottomDock, .assistant-resize-handle, #dockRestoreHandle');
+    return !!target.closest('#dhaniwinFloatingOrb, #dhaniwinAssistantModal, #dhaniwinAssistantSheet, #mobileBottomDock, .assistant-resize-handle, #dockRestoreHandle, #o101MenuBtn, #o101MenuSheet');
   };
 
   const handleTouchStart = (clientY, clientX, target) => {
@@ -5100,7 +5195,7 @@ function initDockAutoCompact() {
   // COMPACT (the page keeps its compact menu); everywhere else it
   // restores full.
   const restoreDock = () => {
-    if (document.getElementById('tab-ai')?.style.display !== 'none') compact();
+    if (document.getElementById('tab-ai')?.style.display !== 'none' || document.getElementById('tab-home')?.style.display !== 'none') compact();
     else expand();
   };
   const restoreHandle = document.getElementById('dockRestoreHandle');
@@ -5247,7 +5342,7 @@ function switchMobileTab(tab) {
   try {
     const dockEl = document.getElementById('mobileBottomDock');
     if (dockEl && !dockEl.classList.contains('dock-hidden')) {
-      if (tab === 'ai') {
+      if (tab === 'ai' || tab === 'home') {
         if (typeof window._dockSetCompact === 'function') window._dockSetCompact(true);
         else { dockEl.classList.add('dock-compact'); document.body.classList.add('nav-compact'); }
       } else if (dockEl.classList.contains('dock-compact')) {
@@ -5474,6 +5569,45 @@ function toggleMobileSettings() {
   window.location.href = 'settings.html';
 }
 window.toggleMobileSettings = toggleMobileSettings;
+
+// Round 32 menu (Unlimited Mind style, owner order 2026-12-31):
+// minimal top, ONE list icon, every action inside the sheet.
+// Close first, then run the existing action; never touch dock state.
+function toggleO101Menu(open) {
+  const sheet = document.getElementById('o101MenuSheet');
+  const btn = document.getElementById('o101MenuBtn');
+  if (!sheet) return;
+  const next = (typeof open === 'boolean') ? open : !sheet.classList.contains('open');
+  sheet.classList.toggle('open', next);
+  sheet.setAttribute('aria-hidden', next ? 'false' : 'true');
+  if (btn) btn.setAttribute('aria-expanded', next ? 'true' : 'false');
+  if (next) {
+    let activeTab = null;
+    try { activeTab = localStorage.getItem('active_mobile_tab'); } catch (e) {}
+    sheet.querySelectorAll('[data-menu-tab]').forEach(row => {
+      row.classList.toggle('is-active', row.getAttribute('data-menu-tab') === activeTab);
+    });
+  }
+}
+window.toggleO101Menu = toggleO101Menu;
+
+function o101MenuGo(tab) {
+  toggleO101Menu(false);
+  switchMobileTab(tab);
+}
+window.o101MenuGo = o101MenuGo;
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') toggleO101Menu(false);
+});
+
+// Round 32: bridge buttons must never be silent dead taps while the
+// orb-bridge module is still loading (or failed). One honest toast.
+document.addEventListener('click', (e) => {
+  if (window.__smartBall) return;
+  const el = e.target && e.target.closest ? e.target.closest('[onclick*="__smartBall"]') : null;
+  if (el && typeof showToast === 'function') showToast('Axo still loading, try again in a second', 'warn');
+}, true);
 
 function updateSoundMuteUI() {
   const enabled = !!MobileState.soundEnabled;
@@ -7102,7 +7236,7 @@ function initPullRefresh() {
     const modal = document.getElementById('dhaniwinAssistantModal');
     return !!(modal && !modal.classList.contains('hidden') && modal.classList.contains('sheet-open'));
   };
-  const EXCLUDED = '#dhaniwinFloatingOrb, #dhaniwinAssistantModal, #mobileBottomDock, .assistant-resize-handle, button, a, input, select, textarea';
+  const EXCLUDED = '#dhaniwinFloatingOrb, #dhaniwinAssistantModal, #mobileBottomDock, .assistant-resize-handle, #o101MenuSheet, button, a, input, select, textarea';
 
   document.addEventListener('touchstart', (e) => {
     if (refreshing || pulling || modalOpen()) return;
