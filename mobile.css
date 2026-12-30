@@ -1365,3 +1365,16 @@ a[href*="tradingview.com"] {
 #axoSubtitleBubbleText.o101-subtitle-swap-out { opacity: 0; transform: translateY(3px); transition: opacity 0.15s ease-out, transform 0.15s ease-out; }
 #axoSubtitleBubbleText.o101-subtitle-swap-in { animation: o101-subtitle-in 0.28s ease-out; }
 @keyframes o101-subtitle-in { 0% { opacity: 0; transform: translateY(-4px); } 100% { opacity: 1; transform: translateY(0); } }
+
+/* Round 32 menu sheet (Unlimited Mind style): matte, no blur/mask/gloss */
+.o101-menu{position:fixed;inset:0;z-index:100000;pointer-events:none;opacity:0;transition:opacity .22s ease}
+.o101-menu.open{pointer-events:auto;opacity:1}
+.o101-menu-scrim{position:absolute;inset:0;background:rgba(0,0,0,.55)}
+.o101-menu-card{position:absolute;top:calc(env(safe-area-inset-top,0px) + 58px);right:12px;width:min(240px,calc(100vw - 24px));background:#17171a;border:1px solid rgba(255,255,255,.10);border-radius:18px;padding:6px;box-shadow:0 16px 40px rgba(0,0,0,.6);transform:translateY(-6px);transition:transform .22s ease;overscroll-behavior:contain}
+.o101-menu.open .o101-menu-card{transform:none}
+.o101-menu-status{display:flex;align-items:center;gap:6px;padding:8px 12px 6px;color:#34d399;font-family:ui-monospace,monospace;font-size:9px;font-weight:700;letter-spacing:.08em}
+.o101-live-dot{width:6px;height:6px;border-radius:9999px;background:#34d399}
+.o101-menu-card button{display:flex;width:100%;align-items:center;gap:10px;min-height:44px;padding:12px;border-radius:12px;color:#e4e4e7;font-size:14px;font-weight:600;text-align:left;touch-action:manipulation;background:transparent;border:none;cursor:pointer}
+.o101-menu-card button i{width:16px;text-align:center;color:#a1a1aa;font-size:13px}
+.o101-menu-card button:active{background:rgba(255,255,255,.07)}
+.o101-menu-card button.is-active{background:rgba(255,255,255,.09);color:#fff}

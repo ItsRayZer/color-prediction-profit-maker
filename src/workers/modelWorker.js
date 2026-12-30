@@ -360,8 +360,17 @@ function processHistoryReplay(tf, rawHistory, config) {
     tfObj.models = initModelsForTf(tf);
   }
 
-  // Sort oldest to newest
-  const sorted = [...rawHistory].sort((a, b) => String(a.period).localeCompare(String(b.period)));
+  // Round 32 counting fix: replay is idempotent. A period already
+  // counted all-time (live or earlier replay) is never recounted;
+  // prediction generation still runs so walk-forward stays correct.
+  if (!tfObj._countedAllTime) tfObj._countedAllTime = new Set();
+  if (!tfObj._countedSession) tfObj._countedSession = new Set();
+
+  // Sort oldest to newest, deduped by period
+  const _seenPeriods = new Set();
+  const sorted = [...rawHistory]
+    .sort((a, b) => String(a.period).localeCompare(String(b.period)))
+    .filter(r => { const k = String(r.period); if (_seenPeriods.has(k)) return false; _seenPeriods.add(k); return true; });
   tfObj.history = sorted;
 
   // Progressive training and evaluation replay
@@ -369,7 +378,9 @@ function processHistoryReplay(tf, rawHistory, config) {
     const currentRound = sorted[i];
     const subHistory = sorted.slice(0, i);
 
-    if (subHistory.length >= 2) {
+    if (subHistory.length >= 2 && !tfObj._countedAllTime.has(String(currentRound.period))) {
+      tfObj._countedAllTime.add(String(currentRound.period));
+      if (tfObj._countedAllTime.size > 3000) tfObj._countedAllTime.delete(tfObj._countedAllTime.values().next().value);
       // Evaluate previous predictions against currentRound outcome
       const numVal = currentRound.number ?? currentRound.openNumber ?? 0;
       const sizeVal = currentRound.size || (numVal >= 5 ? 'BIG' : 'SMALL');
@@ -460,6 +471,17 @@ function processNewRound(tf, round) {
   const sizeVal = round.size || (numVal >= 5 ? 'BIG' : 'SMALL');
   const colorVal = round.color || (numVal === 0 ? 'RED,VIOLET' : numVal === 5 ? 'GREEN,VIOLET' : [1,3,7,9].includes(numVal) ? 'GREEN' : 'RED');
 
+  // Round 32 counting fix: one evaluation per model per period.
+  // All-time and session claim separately, so a replay-counted
+  // round still session-counts exactly once on live dispatch.
+  if (!tfObj._countedAllTime) tfObj._countedAllTime = new Set();
+  if (!tfObj._countedSession) tfObj._countedSession = new Set();
+  const _periodKey = String(round.period);
+  const _countAll = !tfObj._countedAllTime.has(_periodKey);
+  const _countSession = !tfObj._countedSession.has(_periodKey);
+  if (_countAll) { tfObj._countedAllTime.add(_periodKey); if (tfObj._countedAllTime.size > 3000) tfObj._countedAllTime.delete(tfObj._countedAllTime.values().next().value); }
+  if (_countSession) { tfObj._countedSession.add(_periodKey); if (tfObj._countedSession.size > 3000) tfObj._countedSession.delete(tfObj._countedSession.values().next().value); }
+
   let championWon = null;
   const currentInchargeId = tfObj.activeIncharge?.model?.id;
 
@@ -468,6 +490,7 @@ function processNewRound(tf, round) {
     if (model.predTarget && typeof self.evaluatePredictionCorrectness === 'function') {
       const isWin = self.evaluatePredictionCorrectness(model.predTarget, numVal, sizeVal, colorVal);
       if (isWin !== null) {
+        if (_countAll) {
         // All-Time Stats
         model.totalEvaluated = (model.totalEvaluated || 0) + 1;
         if (isWin) {
@@ -496,6 +519,8 @@ function processNewRound(tf, round) {
           }
         }
 
+        }
+        if (_countSession) {
         // User Session Isolated Stats
         model.sessionEvaluated = (model.sessionEvaluated || 0) + 1;
         if (isWin) {
@@ -507,6 +532,7 @@ function processNewRound(tf, round) {
           model.sessionStreak = (model.sessionStreak || 0) < 0 ? (model.sessionStreak - 1) : -1;
         }
         model.sessionWinRate = model.sessionEvaluated > 0 ? model.sessionWins / model.sessionEvaluated : 0;
+        }
 
         if (model.id === currentInchargeId) {
           championWon = isWin;
@@ -516,7 +542,7 @@ function processNewRound(tf, round) {
   }
 
   // 2. Feed settlement to Incharge State Machine (terminates streak on loss)
-  tfObj.engine.handleRoundSettlement({ won: championWon });
+  if (_countAll || _countSession) tfObj.engine.handleRoundSettlement({ won: championWon });
 
   // 3. Compute next predictions for all 53 models for upcoming period
   for (const model of tfObj.models) {

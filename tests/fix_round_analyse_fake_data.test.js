@@ -53,8 +53,8 @@ describe('leaderboard reads one record, not two', () => {
     const fnStart = mobileJs.indexOf('function renderModelRosterUI()');
     assert.ok(fnStart !== -1, 'renderModelRosterUI must exist');
     const body = mobileJs.slice(fnStart, fnStart + 12000);
-    assert.ok(body.includes('window.__o101Verdict.driverName'), 'badge must read the governed verdict driver');
-    assert.ok(body.includes('effectiveInCharge = window.__o101Verdict.driverName'), 'verdict driver must win the badge');
+    assert.ok(body.includes('o101VerdictForTf(tf)'), 'badge must read the governed verdict for this timeframe (Round 32)');
+    assert.ok(body.includes('effectiveInCharge = _verdict.driverName'), 'verdict driver must win the badge');
   });
 
   it('no hardcoded Session/Reset percent labels', () => {
